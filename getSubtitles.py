@@ -1,69 +1,78 @@
 import whisper
 import os
 import datetime
+from pathlib import Path
+
+# Configuration
+INPUT_FOLDER = "place_your_video_here"
+MODEL_SIZE = "medium"  # Options: tiny, base, small, medium, large
 
 def format_timestamp(seconds: float):
     """
     Converts seconds to the SRT timestamp format (HH:MM:SS,mmm).
     """
-    td = datetime.timedelta(seconds=seconds)
-    # Convert timedelta to string (roughly HH:MM:SS.micros)
-    # We slice to keep only 3 digits for milliseconds
-    # SRT format requires comma for milliseconds, not dot.
-    
-    # Handle the formatting manually to ensure leading zeros and comma
     total_seconds = int(seconds)
     hours = total_seconds // 3600
     minutes = (total_seconds % 3600) // 60
     secs = total_seconds % 60
     millis = int((seconds - total_seconds) * 1000)
-    
     return f"{hours:02}:{minutes:02}:{secs:02},{millis:03}"
 
-def generate_srt(video_path, output_srt_path, model_size="medium"):
-    """
-    Transcribes video audio to SRT format using OpenAI Whisper.
-    
-    Args:
-        video_path (str): Path to the .rmvb file.
-        output_srt_path (str): Path to save the .srt file.
-        model_size (str): Whisper model size ('tiny', 'base', 'small', 'medium', 'large').
-                          'medium' or 'large' is recommended for Japanese.
-    """
-    print(f"Loading Whisper model '{model_size}'... (this may take a moment)")
-    model = whisper.load_model(model_size)
+def generate_srt_from_folder():
+    # 1. Check if folder exists
+    folder_path = Path(INPUT_FOLDER)
+    if not folder_path.exists():
+        folder_path.mkdir(parents=True, exist_ok=True)
+        print(f"Directory '{INPUT_FOLDER}' did not exist, so I created it.")
+        print(f"Please place your .rmvb files inside '{INPUT_FOLDER}' and run the script again.")
+        return
 
-    print(f"Transcribing '{video_path}'... This may take a while depending on video length.")
-    # We specify language='ja' to ensure it focuses on Japanese, 
-    # though it can auto-detect.
-    result = model.transcribe(video_path, language="ja")
+    # 2. Find all .rmvb files
+    video_files = list(folder_path.glob("*.rmvb"))
     
-    segments = result['segments']
+    if not video_files:
+        print(f"No .rmvb files found in '{INPUT_FOLDER}'.")
+        return
+
+    print(f"Found {len(video_files)} video(s). Loading Whisper model '{MODEL_SIZE}'...")
     
-    print(f"Writing subtitles to '{output_srt_path}'...")
-    with open(output_srt_path, "w", encoding="utf-8") as srt_file:
-        for i, segment in enumerate(segments, start=1):
-            start_time = format_timestamp(segment['start'])
-            end_time = format_timestamp(segment['end'])
-            text = segment['text'].strip()
+    # Load model once to save time
+    try:
+        model = whisper.load_model(MODEL_SIZE)
+    except Exception as e:
+        print(f"Error loading Whisper model. Make sure ffmpeg is installed. Error: {e}")
+        return
+
+    # 3. Process each video
+    for index, video_path in enumerate(video_files, start=1):
+        # Create the output filename by replacing extension with .srt
+        output_srt_path = video_path.with_suffix(".srt")
+        
+        print(f"[{index}/{len(video_files)}] Processing: {video_path.name}")
+        print(f"      -> Saving to: {output_srt_path.name}")
+
+        try:
+            # Transcribe
+            result = model.transcribe(str(video_path), language="ja")
+            segments = result['segments']
+
+            # Write to file
+            with open(output_srt_path, "w", encoding="utf-8") as srt_file:
+                for i, segment in enumerate(segments, start=1):
+                    start = format_timestamp(segment['start'])
+                    end = format_timestamp(segment['end'])
+                    text = segment['text'].strip()
+                    
+                    srt_file.write(f"{i}\n")
+                    srt_file.write(f"{start} --> {end}\n")
+                    srt_file.write(f"{text}\n\n")
             
-            # SRT Format:
-            # Index
-            # Start --> End
-            # Text
-            # (Empty Line)
-            srt_file.write(f"{i}\n")
-            srt_file.write(f"{start_time} --> {end_time}\n")
-            srt_file.write(f"{text}\n\n")
+            print(f"      -> Completed: {output_srt_path.name}")
             
-    print("Done!")
+        except Exception as e:
+            print(f"      -> Error processing {video_path.name}: {e}")
+
+    print("\nAll tasks finished.")
 
 if __name__ == "__main__":
-    # --- Configuration ---
-    VIDEO_FILE = "movie.rmvb" # Replace with your file name
-    OUTPUT_FILE = "movie.srt"
-    
-    if os.path.exists(VIDEO_FILE):
-        generate_srt(VIDEO_FILE, OUTPUT_FILE, model_size="medium")
-    else:
-        print(f"Error: File '{VIDEO_FILE}' not found.")
+    generate_srt_from_folder()
